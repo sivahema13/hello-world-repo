@@ -1,0 +1,14 @@
+name: K8s Playground Deploy
+on: [push]
+
+jobs:
+  build-and-deploy:
+    runs-on: self-hosted
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify Playground Environment
+        run: |
+          hostname
+          kubectl get nodes
