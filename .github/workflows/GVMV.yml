@@ -1,0 +1,16 @@
+name: Matrix Strategy Test
+on: [workflow_dispatch] # Allows manual "Run workflow" button in GitHub UI
+
+jobs:
+  matrix_test:
+    runs-on: self-hosted
+    strategy:
+      fail-fast: false # Equivalent to continueOnError in ADO
+      matrix:
+        app_tier: [frontend, backend, cache]
+        replicas: [1, 2]
+    steps:
+      - name: Simulate Tier Deployment
+        run: |
+          echo "Deploying tier: ${{ matrix.app_tier }} with ${{ matrix.replicas }} replica(s)"
+          kubectl get nodes --no-headers | wc -l
