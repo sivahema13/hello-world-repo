@@ -1,0 +1,50 @@
+name: Multi-Stage Pipeline (ADO Style)
+on: [push]
+
+env:
+  APP_NAME: ado-style-app
+  NAMESPACE: demo-ns
+
+jobs:
+  # Stage 1: Build & Lint
+  build_stage:
+    name: Stage 1 - Build & Validate
+    runs-on: self-hosted
+    steps:
+      - uses: actions/checkout@v5
+      - name: Validate K8s Manifests (Dry Run)
+        run: |
+          kubectl create namespace ${{ env.NAMESPACE }} --dry-run=client -o yaml
+          echo "Build artifact validated!" > build-info.txt
+      - name: Publish Pipeline Artifact (ADO PublishBuildArtifacts equivalent)
+        uses: actions/upload-artifact@v4
+        with:
+          name: k8s-drop
+          path: build-info.txt
+
+  # Stage 2: Deploy to Dev/Staging (Depends on Stage 1)
+  deploy_dev:
+    name: Stage 2 - Deploy to Dev
+    needs: build_stage
+    runs-on: self-hosted
+    steps:
+      - name: Download Pipeline Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: k8s-drop
+      - name: Deploy Nginx Pod to Dev
+        run: |
+          cat build-info.txt
+          kubectl create namespace ${{ env.NAMESPACE }} --dry-run=client -o yaml | kubectl apply -f -
+          kubectl run ${{ env.APP_NAME }} --image=nginx:alpine -n ${{ env.NAMESPACE }} --dry-run=client -o yaml | kubectl apply -f -
+          kubectl wait --for=condition=Ready pod/${{ env.APP_NAME }} -n ${{ env.NAMESPACE }} --timeout=60s
+
+  # Stage 3: Smoke Test (Depends on Stage 2)
+  smoke_test:
+    name: Stage 3 - Verify Deployment
+    needs: deploy_dev
+    runs-on: self-hosted
+    steps:
+      - name: Check Pod IP & Status
+        run: |
+          kubectl get pods -n ${{ env.NAMESPACE }} -o wide
