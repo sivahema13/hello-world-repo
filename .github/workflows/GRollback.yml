@@ -1,0 +1,46 @@
+name: Rolling Update & Auto-Rollback Lab
+on: [push]
+
+env:
+  NAMESPACE: prod-ns
+  DEPLOY_NAME: web-app
+
+jobs:
+  deploy_and_self_heal:
+    name: Deploy, Break & Auto-Rollback
+    runs-on: self-hosted
+    steps:
+      # Step 1: Ensure healthy baseline v1 is running
+      - name: 1. Deploy Healthy v1 Baseline
+        run: |
+          kubectl create namespace ${{ env.NAMESPACE }} --dry-run=client -o yaml | kubectl apply -f -
+          kubectl create deployment ${{ env.DEPLOY_NAME }} --image=nginx:alpine --replicas=3 -n ${{ env.NAMESPACE }} --dry-run=client -o yaml | kubectl apply -f -
+          kubectl rollout status deployment/${{ env.DEPLOY_NAME }} -n ${{ env.NAMESPACE }} --timeout=60s
+          echo "=== Baseline v1 Pods ==="
+          kubectl get pods -n ${{ env.NAMESPACE }} -o wide
+
+      # Step 2: Simulate a bad push (intentional broken image tag)
+      - name: 2. Push Broken v2 Image (Expected to Stall)
+        id: bad_deploy
+        continue-on-error: true
+        run: |
+          kubectl set image deployment/${{ env.DEPLOY_NAME }} nginx=nginx:broken-tag-999 -n ${{ env.NAMESPACE }}
+          kubectl rollout status deployment/${{ env.DEPLOY_NAME }} -n ${{ env.NAMESPACE }} --timeout=20s
+
+      # Step 3: Inspect the broken state before healing
+      - name: 3. Analyze Failed Rollout State
+        if: steps.bad_deploy.outcome == 'failure'
+        run: |
+          echo "=== Rollout Failed! Inspecting Pod Status ==="
+          kubectl get pods -n ${{ env.NAMESPACE }}
+          kubectl rollout history deployment/${{ env.DEPLOY_NAME }} -n ${{ env.NAMESPACE }}
+
+      # Step 4: Automatically undo the bad rollout (ADO Post-Deployment Gate / Rollback equivalent)
+      - name: 4. Trigger Automated Rollback
+        if: steps.bad_deploy.outcome == 'failure'
+        run: |
+          echo "=== Rolling back to previous healthy revision ==="
+          kubectl rollout undo deployment/${{ env.DEPLOY_NAME }} -n ${{ env.NAMESPACE }}
+          kubectl rollout status deployment/${{ env.DEPLOY_NAME }} -n ${{ env.NAMESPACE }} --timeout=60s
+          echo "=== Recovered Pods ==="
+          kubectl get pods -n ${{ env.NAMESPACE }} -o wide
